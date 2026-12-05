@@ -238,7 +238,7 @@ See docs/SUPPLY_CHAIN.md, docs/RELEASE_GATES.md and docs/ROADMAP.md
 for the remaining production blockers. Keep all changes reviewable via
 pull requests with passing CI and protected main settings.
 
-License: MIT for original source (LICENSE). Dependency and pinned
+License: [MIT](LICENSE) for original source. Dependency and pinned
 gc-ui adapter attribution: THIRD_PARTY_NOTICES.md and
 android/gc-ui-compose/UPSTREAM.md. Do not vendor model weights or credentials.
 
