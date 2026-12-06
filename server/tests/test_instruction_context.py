@@ -137,5 +137,67 @@ class InstructionContextTests(unittest.TestCase):
                          "verified-local-snapshot")
 
 
+    def test_acquisition_requires_explicit_approval_and_valid_pin_before_read(self):
+        s = fixture()
+        raw, pin = pinned(s)
+        reader = unittest.mock.Mock(side_effect=AssertionError("unexpected read"))
+        for approval in (False, None, 1, "true"):
+            with self.assertRaises(context.ContextRefused):
+                context.acquire_local_context(raw, pin, approved=approval, read_record=reader)
+        with self.assertRaises(context.ContextRefused):
+            context.acquire_local_context(raw, "0" * 64, approved=True, read_record=reader)
+        obj = json.loads(raw)
+        obj["files"][context.RECORDS[-1]] = "not-a-hash"
+        malformed = json.dumps(obj).encode()
+        with self.assertRaises(context.ContextRefused):
+            context.acquire_local_context(malformed, sha(malformed), approved=True, read_record=reader)
+        reader.assert_not_called()
+
+    def test_acquisition_fixed_order_and_budget(self):
+        s = fixture()
+        raw, pin = pinned(s)
+        calls = []
+
+        def reader(name, limit):
+            calls.append((name, limit))
+            return s[name]
+
+        result = context.acquire_local_context(raw, pin, approved=True, read_record=reader)
+        self.assertEqual(tuple(name for name, _ in calls), context.RECORDS)
+        self.assertTrue(all(0 < limit <= context.MAX_RECORD for _, limit in calls))
+        self.assertEqual(result.summary()["records_verified"], 8)
+        self.assertFalse(result.summary()["permissions_granted"])
+
+    def test_acquisition_refuses_changed_or_invalid_first_record(self):
+        for payload in (b"drift", b"\xff", b"\x00", b" ", b"x" * (context.MAX_RECORD + 1)):
+            s = fixture()
+            raw, pin = pinned(s)
+            reader = unittest.mock.Mock(return_value=payload)
+            with self.assertRaises(context.ContextRefused):
+                context.acquire_local_context(raw, pin, approved=True, read_record=reader)
+            reader.assert_called_once_with(context.RECORDS[0], context.MAX_RECORD)
+
+    def test_acquisition_budget_decreases_and_stops(self):
+        s = dict.fromkeys(context.RECORDS, b"x" * context.MAX_RECORD)
+        raw, pin = pinned(s)
+        reader = unittest.mock.Mock(side_effect=lambda name, limit: s[name])
+        with self.assertRaises(context.ContextRefused):
+            context.acquire_local_context(raw, pin, approved=True, read_record=reader)
+        self.assertEqual(reader.call_count, 4)
+
+    def test_acquisition_outage_redacted_and_recovery_fresh(self):
+        s = fixture()
+        raw, pin = pinned(s)
+        reader = unittest.mock.Mock(side_effect=OSError("private synthetic path"))
+        with self.assertRaisesRegex(context.ContextRefused, "^AI-OS context admission refused$"):
+            context.acquire_local_context(raw, pin, approved=True, read_record=reader)
+        self.assertEqual(reader.call_count, 1)
+        reader.reset_mock()
+        reader.side_effect = lambda name, limit: s[name]
+        self.assertEqual(context.acquire_local_context(raw, pin, approved=True,
+                                                       read_record=reader).summary()["records_verified"], 8)
+        self.assertEqual(reader.call_count, 8)
+
+
 if __name__ == "__main__":
     unittest.main()

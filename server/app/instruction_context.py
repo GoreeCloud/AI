@@ -1,4 +1,4 @@
-"""Local AI-OS context admission; no retrieval, prompt injection or execution.
+"""Local AI-OS context admission; no direct transport, prompt injection or execution.
 
 The trusted owner-side adapter must supply the approved manifest digest and
 immutable snapshot bytes after independently authorizing acquisition. This
@@ -74,14 +74,7 @@ class LocalContext:
         }
 
 
-def admit_local_context(snapshot, manifest_bytes, approved_manifest_sha256):
-    """Validate exact fixed-scope bytes, then provide ordered local references.
-
-    No filesystem or network access. The pin is an independent owner approval,
-    not a digest supplied by an API caller or derived from observed drift.
-    Authority labels describe document ownership, not new permissions.
-    A root/discovery snapshot does not complete task-specific or repo review.
-    """
+def _manifest_files(manifest_bytes, approved_manifest_sha256):
     try:
         if (type(manifest_bytes) is not bytes or not 1 <= len(manifest_bytes) <= MAX_MANIFEST
                 or type(approved_manifest_sha256) is not str
@@ -94,7 +87,58 @@ def admit_local_context(snapshot, manifest_bytes, approved_manifest_sha256):
             raise _refused()
         files = manifest["files"]
         if (type(files) is not dict or len(files) != len(RECORDS) or set(files) != set(RECORDS)
-                or type(snapshot) is not dict or len(snapshot) != len(RECORDS)
+                or any(type(v) is not str or not _HEX.fullmatch(v) for v in files.values())):
+            raise _refused()
+        return files
+    except (ValueError, TypeError, KeyError, RecursionError):
+        raise _refused() from None
+
+
+def acquire_local_context(manifest_bytes, approved_manifest_sha256, *, approved=False, read_record=None):
+    """Owner-side acquisition contract, not a live transport or permission grant.
+
+    A trusted, independently authorized reader must enforce the supplied byte
+    limit before allocation and its own timeout, cancellation and scope.
+    The caller must not expose this function or its reader to request inputs.
+    Refuse before any read on absent approval or malformed manifest. Stop on
+    the first refusal; no retry, partial context, or previous-success cache.
+    """
+    if approved is not True or not callable(read_record):
+        raise _refused()
+    files = _manifest_files(manifest_bytes, approved_manifest_sha256)
+    snapshot = {}
+    remaining = MAX_TOTAL
+    try:
+        for name in RECORDS:
+            limit = min(MAX_RECORD, remaining)
+            if limit < 1:
+                raise _refused()
+            raw = read_record(name, limit)
+            if (type(raw) is not bytes or not 1 <= len(raw) <= limit
+                    or not hmac.compare_digest(_digest(raw), files[name])):
+                raise _refused()
+            content = raw.decode("utf-8")
+            if not content.strip() or "\x00" in content:
+                raise _refused()
+            snapshot[name] = raw
+            remaining -= len(raw)
+        return admit_local_context(snapshot, manifest_bytes, approved_manifest_sha256)
+    except Exception:
+        # Reader exceptions may contain private paths, credentials or text.
+        raise _refused() from None
+
+
+def admit_local_context(snapshot, manifest_bytes, approved_manifest_sha256):
+    """Validate exact fixed-scope bytes, then provide ordered local references.
+
+    No filesystem or network access. The pin is an independent owner approval,
+    not a digest supplied by an API caller or derived from observed drift.
+    Authority labels describe document ownership, not new permissions.
+    A root/discovery snapshot does not complete task-specific or repo review.
+    """
+    try:
+        files = _manifest_files(manifest_bytes, approved_manifest_sha256)
+        if (type(snapshot) is not dict or len(snapshot) != len(RECORDS)
                 or any(type(key) is not str for key in snapshot)
                 or set(snapshot) != set(RECORDS)):
             raise _refused()

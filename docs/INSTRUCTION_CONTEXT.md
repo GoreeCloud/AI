@@ -2,7 +2,7 @@
 
 This first, deliberately non-operational server component validates a fixed
 root/discovery context received in memory from an independently authorized
-owner-side adapter. It does not acquire documents, use the network, invoke a
+owner-side adapter. It does not directly acquire documents, use the network, invoke a
 provider, change prompts, create a tool grant or add an API route. Do not
 pass request-supplied paths, snapshots or pins to it. Do not serialize the
 LocalContext object, its records or their private content into logs, API
@@ -15,8 +15,8 @@ context-admission manifest**, not the UCLI AI-OS wiki inventory and not
 a competing canonical policy. It cannot be generated automatically from
 observed drift. Use existing qualified UCLI/owner-scoped acquisition and
 verification rather than introducing another filesystem or cloud CLI.
-No acquisition adapter, real manifest, private document bytes or runtime
-registration is included here.
+No live acquisition transport, real manifest, private document bytes or
+runtime registration is included here.
 
 The fixed order loads the root Directive, roles reference and remaining root
 records before the master index and agent discovery reference. Scope labels
@@ -30,6 +30,24 @@ empty or oversized content. Bounds: 8 KiB manifest, 512 KiB per record,
 2 MiB aggregate. Returns immutable ordered local references and an aggregate
 summary only; no stale success cache. Caller must provide a quiescent
 owner-approved snapshot, not a concurrent untrusted object.
+
+## Owner-side acquisition contract
+
+The internal acquire_local_context function requires explicit boolean owner
+approval, an independently pinned manifest and a trusted bounded reader.
+The manifest and all eight expected digests are validated before any read.
+The reader receives only fixed relative record names in the required order
+and the remaining per-record/aggregate byte allowance. Every returned record
+is verified immediately; on drift, invalid content, oversized response or
+reader failure, stop without retry or returning partial context. Reader
+errors are replaced with the generic refusal. Recovery requires a new full
+read under the same approved pin. No permission or model access is granted.
+
+The callback is a trusted internal dependency, not a public API input or
+sandbox. It must independently enforce authorization, source identity,
+scope, byte limits before allocation, timeout and cancellation. This
+component alone cannot preempt a blocked reader. The actual OpenCloud/UCLI
+binding and explicitly approved real context pins remain unqualified.
 
 Synthetic checks (no dependencies beyond stdlib):
 ```sh
